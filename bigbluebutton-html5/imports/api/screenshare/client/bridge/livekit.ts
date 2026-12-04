@@ -20,6 +20,7 @@ import {
   RemoteTrackPublication,
   LocalTrack,
   RemoteTrack,
+  RemoteAudioTrack,
   type TrackPublishOptions,
   VideoPreset,
   ScreenSharePresets,
@@ -569,8 +570,7 @@ export default class LiveKitScreenshareBridge {
         audioPublications.forEach((publication) => {
           const { track } = publication;
 
-          // @ts-expect-error - setVolume only exists on RemoteAudioTrack
-          if (track && track?.setVolume) track.setVolume(volume);
+          if (track instanceof RemoteAudioTrack) track.setVolume(volume);
         });
 
         return volume;
@@ -581,23 +581,11 @@ export default class LiveKitScreenshareBridge {
   }
 
   getVolume(): number {
-    const audioPublications = Array.from(this.audioPublications.values());
+    const remote = Array.from(this.audioPublications.values())
+      .map((publication) => publication.track)
+      .find((track): track is RemoteAudioTrack => track instanceof RemoteAudioTrack);
 
-    if (audioPublications.length > 0) {
-      const remote = audioPublications.find((publication) => {
-        const { track } = publication;
-
-        // @ts-expect-error - setVolume only exists on RemoteAudioTrack
-        return track && track.setVolume;
-      });
-
-      if (remote) {
-        // @ts-expect-error - volume does not exist on the track, the API is getVolume()
-        return remote?.track?.volume;
-      }
-    }
-
-    return DEFAULT_VOLUME;
+    return remote ? remote.getVolume() : DEFAULT_VOLUME;
   }
 
   handleViewerStart(streamId: string): void {
