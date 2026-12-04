@@ -25,7 +25,7 @@ const playAndRetry = async (
     }
   }
 
-  return played || mediaElement.paused;
+  return played || !mediaElement.paused;
 };
 
 export default playAndRetry;
