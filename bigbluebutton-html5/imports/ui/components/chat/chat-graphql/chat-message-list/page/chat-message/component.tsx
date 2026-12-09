@@ -60,6 +60,7 @@ import useChat from '/imports/ui/core/hooks/useChat';
 import ChatMessageAttachments from './message-content/attachments/component';
 import { MessageWithAttachments } from './message-content/attachments/styles';
 import { parseAttachments } from './message-content/attachments/service';
+import { isChatUploadInFlight } from '../../../chat-message-form/component';
 
 interface ChatMessageProps {
   message: Message;
@@ -256,6 +257,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
   const intl = useIntl();
   const chatMessageContentWrapperRef = React.useRef<HTMLDivElement>(null);
   const [isToolbarReactionPopoverOpen, setIsToolbarReactionPopoverOpen] = React.useState(false);
+  const [isAttachmentViewerOpen, setIsAttachmentViewerOpen] = React.useState(false);
   const [keyboardFocused, setKeyboardFocused] = React.useState(false);
   const [isTryingToDelete, setIsTryingToDelete] = React.useState(false);
   const [isTryingToPin, setIsTryingToPin] = React.useState(false);
@@ -773,7 +775,10 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
           showToolbar: true,
           component: (
             <MessageWithAttachments>
-              <ChatMessageAttachments messageMetadata={message.messageMetadata} />
+              <ChatMessageAttachments
+                messageMetadata={message.messageMetadata}
+                onViewerOpenChange={setIsAttachmentViewerOpen}
+              />
               <ChatMessageTextContent
                 text={message.messageAsHtml}
               />
@@ -887,6 +892,8 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
 
   const onEdit = useCallback((e: React.MouseEvent<HTMLButtonElement, MouseEvent>) => {
     e.stopPropagation();
+
+    if (isChatUploadInFlight(chatId)) return;
 
     const handler = () => {
       window.dispatchEvent(
@@ -1184,7 +1191,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
         }
         {keyboardFocused ? (
           <FocusTrap
-            paused={isToolbarReactionPopoverOpen}
+            paused={isToolbarReactionPopoverOpen || isAttachmentViewerOpen}
             focusTrapOptions={{
               returnFocusOnDeactivate: false,
               clickOutsideDeactivates: true,

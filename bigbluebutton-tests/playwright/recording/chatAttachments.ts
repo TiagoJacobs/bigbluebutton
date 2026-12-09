@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 
-import { expect } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 import {
   assertSafeImageTraffic,
@@ -97,7 +97,7 @@ export class ChatAttachmentsRecording extends RecordedPlayback {
     const { recordId, recording } = await waitForPublishedRecording(this.modPage.page, this.modPage.meetingId, [
       'video',
     ]);
-    assertSafeImageTraffic(network);
+    await assertSafeImageTraffic(network, this.modPage.page, this.userPage.page);
     return {
       meetingId: this.modPage.meetingId,
       internalMeetingId: internalMeetingId!,
@@ -119,13 +119,17 @@ export class ChatAttachmentsRecording extends RecordedPlayback {
 }
 
 export function expectPrivateAttachmentAbsentFromRaw(recorded: RecordedChatAttachments) {
-  const path = `/var/bigbluebutton/recording/raw/${recorded.internalMeetingId}/file-uploads/${recorded.storedNames.private}`;
-  expect(existsSync(path), `private attachment should not be archived at ${path}`).toBe(false);
+  const directory = `/var/bigbluebutton/recording/raw/${recorded.internalMeetingId}/file-uploads`;
+  test.skip(!existsSync(directory), `raw recording directory is not readable at ${directory}`);
+  const publicPath = `${directory}/${recorded.storedNames.single}`;
+  const privatePath = `${directory}/${recorded.storedNames.private}`;
+  expect(existsSync(publicPath), `public attachment should be archived at ${publicPath}`).toBe(true);
+  expect(existsSync(privatePath), `private attachment should not be archived at ${privatePath}`).toBe(false);
 }
 
 export function playbackNetwork(page: import('@playwright/test').Page) {
   const network = watchNetwork(page);
-  return () => assertSafeImageTraffic(network);
+  return () => assertSafeImageTraffic(network, page);
 }
 
 export { enabled };
