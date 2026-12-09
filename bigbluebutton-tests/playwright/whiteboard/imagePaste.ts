@@ -194,6 +194,41 @@ async function pasteImage(testPage: Page, bytes = fixture()) {
   await testPage.page.keyboard.press('ControlOrMeta+v');
 }
 
+async function pasteImageFromEvent(testPage: Page, bytes = fixture()) {
+  await testPage.page.evaluate(
+    ({ selector, data, name }) => {
+      const target = document.querySelector(selector);
+      if (!target) throw new Error(`Paste target not found: ${selector}`);
+      Object.defineProperty(navigator.clipboard, 'read', {
+        configurable: true,
+        value: async () => {
+          throw new Error('clipboard denied');
+        },
+      });
+      const transfer = new DataTransfer();
+      transfer.items.add(
+        new File([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], name, { type: 'image/png' }),
+      );
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          key: 'v',
+        }),
+      );
+      target.dispatchEvent(
+        new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: transfer,
+        }),
+      );
+    },
+    { selector: '#whiteboard-element .tl-container', data: bytes.toString('base64'), name: IMAGE },
+  );
+}
+
 async function dropFiles(testPage: Page, files: Array<{ name: string; type: string; bytes: Buffer }>) {
   await testPage.page.evaluate(
     ({ selector, serializedFiles }) => {
@@ -504,8 +539,13 @@ async function submitShapesWithGraphql(testPage: Page, observer: Page, shapes: I
 }
 
 async function exportSlideSnapshot(testPage: Page): Promise<Buffer> {
+  await testPage.closeAllToastNotifications();
   await testPage.waitAndClick(e.whiteboardOptionsButton);
-  const { download } = await testPage.handleDownload(testPage.page.locator(e.presentationSnapshot));
+  const { download } = await testPage.handleDownload(
+    testPage.page.locator(e.presentationSnapshot),
+    undefined,
+    IMAGE_EXPORT_WAIT_TIME,
+  );
   return fs.promises.readFile((await download.path())!);
 }
 
@@ -592,13 +632,87 @@ export class WhiteboardImagePaste extends MultiUsers {
     await this.userPage.waitForSelector(e.whiteboard, ELEMENT_WAIT_LONGER_TIME);
     const baseline = await this.modPage.page.locator(e.wbImageShape).count();
     await this.modPage.waitAndClick(e.wbHandButton);
-    await expect.poll(() => this.modPage.page.evaluate(() => window.editor?.getCurrentToolId())).toBe('hand');
+    await expect
+      .poll(() =>
+        this.modPage.page.evaluate(() => {
+          const { editor } = window as unknown as { editor?: { getCurrentToolId(): string } };
+          return editor?.getCurrentToolId();
+        }),
+      )
+      .toBe('hand');
     await pasteImage(this.modPage);
     await expectLoadedImages(this.userPage, baseline + 1);
-    await expect.poll(() => this.modPage.page.evaluate(() => window.editor?.getCurrentToolId())).toBe('hand');
-    await dropFiles(this.modPage, [{ name: IMAGE, type: 'image/png', bytes: fixture() }]);
+    await pasteImageFromEvent(this.modPage);
     await expectLoadedImages(this.userPage, baseline + 2);
-    await expect.poll(() => this.modPage.page.evaluate(() => window.editor?.getCurrentToolId())).toBe('hand');
+    await restoreClipboardRead(this.modPage);
+    await expect
+      .poll(() =>
+        this.modPage.page.evaluate(() => {
+          const { editor } = window as unknown as { editor?: { getCurrentToolId(): string } };
+          return editor?.getCurrentToolId();
+        }),
+      )
+      .toBe('hand');
+    await dropFiles(this.modPage, [{ name: IMAGE, type: 'image/png', bytes: fixture() }]);
+    await expectLoadedImages(this.userPage, baseline + 3);
+    await dropFiles(this.modPage, [{ name: 'empty-mime.png', type: '', bytes: fixture() }]);
+    await expectLoadedImages(this.userPage, baseline + 4);
+    await expect
+      .poll(() =>
+        this.modPage.page.evaluate(() => {
+          const { editor } = window as unknown as { editor?: { getCurrentToolId(): string } };
+          return editor?.getCurrentToolId();
+        }),
+      )
+      .toBe('hand');
+
+    const laserBaseline = await this.userPage.page.locator(e.wbImageShape).count();
+    const existingImageIds = await this.modPage.page.evaluate(() => {
+      const { editor } = window as unknown as {
+        editor?: {
+          getCurrentPageShapes(): { id: string; type: string }[];
+          updateInstanceState(state: { isFocused: boolean }): void;
+        };
+      };
+      editor?.updateInstanceState({ isFocused: true });
+      return (
+        editor
+          ?.getCurrentPageShapes()
+          .filter(({ type }) => type === 'image')
+          .map(({ id }) => id) ?? []
+      );
+    });
+    await this.modPage.page.locator('#whiteboard-element .tl-container').focus();
+    await this.modPage.page.keyboard.press('k');
+    await expect
+      .poll(() =>
+        this.modPage.page.evaluate(() => {
+          const { editor } = window as unknown as { editor?: { getCurrentToolId(): string } };
+          return editor?.getCurrentToolId();
+        }),
+      )
+      .toBe('laser');
+    await pasteImage(this.modPage);
+    await expectLoadedImages(this.userPage, laserBaseline + 1);
+    await expect
+      .poll(() =>
+        this.modPage.page.evaluate(() => {
+          const { editor } = window as unknown as { editor?: { getCurrentToolId(): string } };
+          return editor?.getCurrentToolId();
+        }),
+      )
+      .toBe('laser');
+    const laserImageId = await this.modPage.page.evaluate((ids) => {
+      const { editor } = window as unknown as {
+        editor?: { getCurrentPageShapes(): { id: string; type: string }[] };
+      };
+      const image = editor?.getCurrentPageShapes().find(({ id, type }) => type === 'image' && !ids.includes(id));
+      if (!image) throw new Error('laser image shape was not found');
+      return image.id;
+    }, existingImageIds);
+    await expect
+      .poll(async () => (await annotationRows(this.modPage)).filter((row) => row.annotationId === laserImageId).length)
+      .toBe(1);
 
     await dropFiles(
       this.modPage,
@@ -608,16 +722,16 @@ export class WhiteboardImagePaste extends MultiUsers {
         bytes: fixture(),
       })),
     );
-    await expectLoadedImages(this.userPage, baseline + 5);
+    await expectLoadedImages(this.userPage, baseline + 8);
     expect(
       this.requestAudit.maxUploadsInFlight,
       'three dropped files must use at most two concurrent uploads',
     ).toBeLessThanOrEqual(2);
     await this.initUserPage2(this.context, { testInfo: this.modPage.testInfo });
     await this.userPage2.waitForSelector(e.whiteboard, ELEMENT_WAIT_LONGER_TIME);
-    await expectLoadedImages(this.userPage2, baseline + 5);
+    await expectLoadedImages(this.userPage2, baseline + 8);
     await this.userPage.page.reload();
-    await expectLoadedImages(this.userPage, baseline + 5);
+    await expectLoadedImages(this.userPage, baseline + 8);
     this.assertRequestSafety();
   }
 
@@ -682,11 +796,20 @@ export class WhiteboardImagePaste extends MultiUsers {
     await this.modPage.page.mouse.up();
     await expect.poll(() => shapeCount(this.userPage, 'geo')).toBe(1);
     const geoId = await this.modPage.page.evaluate(() => {
-      const geo = window.editor?.getCurrentPageShapes().find(({ type }) => type === 'geo');
+      const { editor } = window as unknown as {
+        editor?: {
+          getCurrentPageShapes(): { id: string; type: string }[];
+          updateInstanceState(state: { isFocused: boolean }): void;
+          setCurrentTool(tool: string): void;
+          select(id: string): void;
+        };
+      };
+      if (!editor) throw new Error('whiteboard editor is not exposed');
+      const geo = editor.getCurrentPageShapes().find(({ type }: { type: string }) => type === 'geo');
       if (!geo) throw new Error('drawn geo shape was not found');
-      window.editor?.updateInstanceState({ isFocused: true });
-      window.editor?.setCurrentTool('select');
-      window.editor?.select(geo.id);
+      editor.updateInstanceState({ isFocused: true });
+      editor.setCurrentTool('select');
+      editor.select(geo.id);
       return geo.id;
     });
     await this.modPage.page.locator('#whiteboard-element .tl-container').focus();
@@ -697,7 +820,12 @@ export class WhiteboardImagePaste extends MultiUsers {
     await waitForServerToCatchUp(this.userPage);
     await this.modPage.page.keyboard.press('ControlOrMeta+z');
     await waitForServerToCatchUp(this.userPage);
-    expect(await this.modPage.page.evaluate((id) => Boolean(window.editor?.getShape(id)), geoId)).toBe(true);
+    expect(
+      await this.modPage.page.evaluate((id) => {
+        const { editor } = window as unknown as { editor?: { getShape(shapeId: string): unknown } };
+        return Boolean(editor?.getShape(id));
+      }, geoId),
+    ).toBe(true);
     const storedGeoAfterUndo = (await annotationRows(this.modPage)).find((row) => row.annotationId === geoId);
     expect(storedShapeState(storedGeoAfterUndo)).toEqual(storedShapeState(storedGeoBeforeFlip));
     await pasteImage(this.modPage);
@@ -783,12 +911,28 @@ export class WhiteboardImagePaste extends MultiUsers {
         (window as typeof window & { meetingClientSettings: { public: { fileUpload: { maxFileSizeKb: number } } } })
           .meetingClientSettings.public.fileUpload.maxFileSizeKb * 1024,
     );
+    const decodedBeforeLargeFile = await this.modPage.page.evaluate(() => {
+      const original = URL.createObjectURL.bind(URL);
+      const target = window as typeof window & { imageObjectUrlCount?: number };
+      target.imageObjectUrlCount = 0;
+      URL.createObjectURL = (object: Blob | MediaSource) => {
+        target.imageObjectUrlCount = (target.imageObjectUrlCount ?? 0) + 1;
+        return original(object);
+      };
+      return target.imageObjectUrlCount;
+    });
     const padding = Buffer.alloc(Math.max(0, maxSize + 1 - fixture().length));
     await dropFiles(this.modPage, [
       { name: 'too-large.png', type: 'image/png', bytes: Buffer.concat([fixture(), padding]) },
     ]);
     await expect(this.modPage.page.locator('.Toastify__toast')).toHaveCount(4);
     await expect(this.modPage.page.locator(e.wbImageShape)).toHaveCount(baseline);
+    expect(
+      await this.modPage.page.evaluate(
+        () => (window as typeof window & { imageObjectUrlCount?: number }).imageObjectUrlCount ?? 0,
+      ),
+      'a file rejected by byte size must not be decoded',
+    ).toBe(decodedBeforeLargeFile);
 
     const token = await requestFileUploadToken(this.modPage, 'whiteboard');
     expect(token.errorCode).toBe('');
@@ -1108,6 +1252,8 @@ export class WhiteboardImagePaste extends MultiUsers {
       Object.defineProperty(navigator.clipboard, 'read', {
         configurable: true,
         value: async () => {
+          const target = window as typeof window & { deniedClipboardReadCount?: number };
+          target.deniedClipboardReadCount = (target.deniedClipboardReadCount ?? 0) + 1;
           throw new Error('clipboard denied');
         },
       });
@@ -1115,6 +1261,12 @@ export class WhiteboardImagePaste extends MultiUsers {
     await this.modPage.page.keyboard.press('ControlOrMeta+v');
     await expectLoadedImages(this.modPage, 3);
     await expectLoadedImages(this.userPage, 3);
+    expect(
+      await this.modPage.page.evaluate(
+        () => (window as typeof window & { deniedClipboardReadCount?: number }).deniedClipboardReadCount ?? 0,
+      ),
+      'local whiteboard content must be pasted before reading the browser clipboard',
+    ).toBe(0);
 
     await this.modPage.closeAllToastNotifications();
     await installClipboardImage(this.modPage, fixture(), 'image/png', true);
@@ -1271,7 +1423,7 @@ export class WhiteboardImagePaste extends MultiUsers {
         isLocked: false,
         opacity: 1,
         props: {
-          assetId: 'asset:0f8fad5b-d9cb-469f-a165-70867728950e',
+          assetId: 'asset:upload-0f8fad5b-d9cb-469f-a165-70867728950e',
           w: 100,
           h: 100,
           url: '',
@@ -1351,33 +1503,51 @@ export class WhiteboardImagePaste extends MultiUsers {
 
     const pageId = await currentPageId(this.userPage);
     const backgroundAssetId = `asset:${pageId}`;
+    const pageIdSource = accepted.meta.bbbImageSrc.replace(/[^/]+$/, `${pageId}.png`);
     const forgedBackgroundCollision = {
       ...accepted,
       id: 'shape:forged-background-asset',
       index: 'zz',
       props: { ...accepted.props, assetId: backgroundAssetId },
+      meta: { bbbImageSrc: pageIdSource },
     };
     const afterCollision = await submitShapesWithGraphql(this.modPage, this.userPage, [forgedBackgroundCollision]);
     expect(afterCollision).not.toHaveProperty(forgedBackgroundCollision.id);
     await expect
       .poll(() =>
-        this.userPage.page.evaluate((id) => Boolean(window.editor?.getShape(id)), forgedBackgroundCollision.id),
+        this.userPage.page.evaluate((id) => {
+          const { editor } = window as unknown as { editor?: { getShape(shapeId: string): unknown } };
+          return Boolean(editor?.getShape(id));
+        }, forgedBackgroundCollision.id),
       )
       .toBe(false);
-    await expect
-      .poll(() =>
-        this.userPage.page.evaluate(async (assetId) => {
-          const asset = window.editor?.store.get(assetId);
-          if (asset?.type !== 'image' || typeof asset.props.src !== 'string') return false;
-          return new Promise<boolean>((resolve) => {
-            const image = new Image();
-            image.onload = () => resolve(image.naturalWidth > 0);
-            image.onerror = () => resolve(false);
-            image.src = asset.props.src;
-          });
-        }, backgroundAssetId),
-      )
-      .toBe(true);
+    const backgroundAssetLoads = () =>
+      this.userPage.page.evaluate(async (assetId) => {
+        const { editor } = window as unknown as {
+          editor?: {
+            store: { get(id: string): { type?: string; props?: { src?: unknown } } | undefined };
+          };
+        };
+        const asset = editor?.store.get(assetId);
+        const source = asset?.type === 'image' ? asset.props?.src : undefined;
+        if (typeof source !== 'string') return false;
+        return new Promise<boolean>((resolve) => {
+          const image = new Image();
+          image.onload = () => resolve(image.naturalWidth > 0);
+          image.onerror = () => resolve(false);
+          image.src = source;
+        });
+      }, backgroundAssetId);
+    await expect.poll(backgroundAssetLoads).toBe(true);
+
+    const prefixedPageIdSource = {
+      ...forgedBackgroundCollision,
+      id: 'shape:prefixed-page-id-source',
+      index: 'zzz',
+      props: { ...accepted.props, assetId: `asset:upload-${pageId}` },
+    };
+    await submitShapesWithGraphql(this.modPage, this.userPage, [prefixedPageIdSource]);
+    await expect.poll(backgroundAssetLoads).toBe(true);
     this.assertRequestSafety();
   }
 }
