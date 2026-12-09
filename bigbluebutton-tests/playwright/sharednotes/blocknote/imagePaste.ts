@@ -287,21 +287,26 @@ export class BlockNoteImages extends Join {
     await uploadFromOpenPanel(this.modPage, 'slash-menu.png');
     await expectImageRendered(this.modPage, 4, 'the slash-menu upload should render');
 
-    const slashMenuImage = this.modPage.page.getByRole('img', { name: 'slash-menu.png' });
-    await slashMenuImage.click();
-    const replaceImage = this.modPage.page.getByRole('button', { name: /replace/i });
-    await expect(replaceImage).toBeVisible();
-    await replaceImage.click();
-    await expectUploadOnlyPanel(this.modPage);
-    await this.modPage.page.keyboard.press('Escape');
-    await editor.locator('p').filter({ hasText: 'keep this text' }).click();
-    await expect(replaceImage, 'Replace should disappear after selecting text').toHaveCount(0);
-
     await expectImageRendered(this.userPage, 4, 'all insertion methods should sync to the attendee');
 
     await this.initUserPage2(this.context);
     await startSharedNotesBlockNote(this.userPage2);
     await expectImageRendered(this.userPage2, 4, 'a participant joining later should receive every image');
+
+    await this.modPage.waitAndClick(e.usersListSidebarButton);
+    await this.modPage.waitAndClick(e.lockViewersButton);
+    await this.modPage.waitAndClick(e.participantPermissionsTab);
+    await this.modPage.waitAndClickElement(e.lockEditSharedNotes);
+    await this.modPage.waitAndClick(e.applyLockSettings);
+    await expect(
+      this.userPage.page.locator(e.blockNoteReadOnly),
+      'the attendee editor should become read-only',
+    ).toBeVisible();
+    await expect(
+      this.userPage.page.locator(e.blockNoteInsertImage),
+      'read-only attendees cannot insert images',
+    ).toHaveCount(0);
+    await expectImageRendered(this.userPage, 4, 'read-only attendees should still see the inserted images');
   }
 
   async storedAndReadUrlsAreSigned(): Promise<void> {

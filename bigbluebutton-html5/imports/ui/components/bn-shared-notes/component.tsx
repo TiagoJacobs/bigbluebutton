@@ -36,7 +36,10 @@ import {
   ColorStyleButton,
   ComponentsContext,
   FilePanelController,
+  FileReplaceButton,
   FormattingToolbar,
+  FormattingToolbarController,
+  getFormattingToolbarItems,
   getDefaultReactSlashMenuItems,
   NestBlockButton,
   SuggestionMenuController,
@@ -45,12 +48,10 @@ import {
   useBlockNoteEditor,
   useComponentsContext,
   useCreateBlockNote,
-  useDictionary,
-  useEditorState,
 } from '@blocknote/react';
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { Menu as MantineMenu } from '@mantine/core';
-import { RiImageAddLine, RiImageEditFill } from 'react-icons/ri';
+import { RiImageAddLine } from 'react-icons/ri';
 
 import {
   Plugin, PluginKey, TextSelection, Transaction,
@@ -304,49 +305,11 @@ function InsertImageButton({ editor }: { editor: any }) {
   );
 }
 
-function ReplaceImageButton() {
-  const Components = useComponentsContext()!;
-  const dictionary = useDictionary();
-  const editor = useBlockNoteEditor();
-  const selectedBlock = useEditorState({
-    editor,
-    selector: ({ editor: currentEditor }) => {
-      if (!currentEditor.isEditable) return undefined;
-      const blocks = currentEditor.getSelection()?.blocks
-        ?? [currentEditor.getTextCursorPosition().block];
-      if (blocks.length !== 1 || blocks[0].type !== 'image' || !blocks[0].props.url) return undefined;
-      return blocks[0];
-    },
-  });
-  const [block, setBlock] = React.useState(selectedBlock);
-
-  React.useEffect(() => {
-    if (selectedBlock) setBlock(selectedBlock);
-  }, [selectedBlock]);
-
-  React.useEffect(() => {
-    const editorElement = editor.prosemirrorView.dom;
-    const clearBlock = () => setBlock(undefined);
-    editorElement.addEventListener('pointerdown', clearBlock);
-    editorElement.addEventListener('keydown', clearBlock);
-    return () => {
-      editorElement.removeEventListener('pointerdown', clearBlock);
-      editorElement.removeEventListener('keydown', clearBlock);
-    };
-  }, [editor]);
-
-  if (!block) return null;
-
-  const label = dictionary.formatting_toolbar.file_replace.tooltip.image;
+function SharedNotesFloatingToolbar() {
   return (
-    <Components.FormattingToolbar.Button
-      className="bn-button"
-      data-test="sharedNotesReplaceImage"
-      onClick={() => editor.getExtension(FilePanelExtension)?.showMenu(block.id)}
-      label={label}
-      mainTooltip={label}
-      icon={<RiImageEditFill />}
-    />
+    <FormattingToolbar>
+      {getFormattingToolbarItems().filter((item) => item.type !== FileReplaceButton)}
+    </FormattingToolbar>
   );
 }
 
@@ -806,8 +769,6 @@ function BlockNoteApp(props: BlockNoteAppProps): React.ReactElement {
             box-shadow: none;
             border: none;
             padding: 0;
-            /* Keep the row stable when node-specific controls replace text controls. */
-            min-height: 26px;
           }
           .bn-toolbar-row [data-test="colors"] .bn-color-icon {
             font-weight: 700;
@@ -869,7 +830,7 @@ function BlockNoteApp(props: BlockNoteAppProps): React.ReactElement {
           editable={editable}
           editor={editor}
           theme={darkTheme ? 'dark' : 'light'}
-          formattingToolbar={!STATIC_FORMATTING_TOOLBAR_ENABLED}
+          formattingToolbar={!STATIC_FORMATTING_TOOLBAR_ENABLED && !insertImagesEnabled}
           slashMenu={false}
           filePanel={!insertImagesEnabled}
           renderEditor={false}
@@ -903,15 +864,13 @@ function BlockNoteApp(props: BlockNoteAppProps): React.ReactElement {
                   <TextAlignSelect key="textAlignSelect" />
                   <NestBlockButton key="nestBlockButton" />
                   <UnnestBlockButton key="unnestBlockButton" />
-                  {insertImagesEnabled && (
-                    <>
-                      <ReplaceImageButton />
-                      <InsertImageButton editor={editor} />
-                    </>
-                  )}
+                  {insertImagesEnabled && <InsertImageButton editor={editor} />}
                 </FormattingToolbar>
               </div>
             </ToolbarWithAccessibleMenus>
+          )}
+          {!STATIC_FORMATTING_TOOLBAR_ENABLED && insertImagesEnabled && (
+            <FormattingToolbarController formattingToolbar={SharedNotesFloatingToolbar} />
           )}
           <BlockNoteViewEditor>
             <SuggestionMenuController
