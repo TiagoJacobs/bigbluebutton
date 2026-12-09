@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   IMAGE_EXTENSIONS,
   useSignedFileUrl,
@@ -12,7 +13,7 @@ import Styled from './styles';
 interface ChatMessageAttachmentsProps {
   messageMetadata: string;
   onOpen?: (attachment: UploadedFile) => void;
-  onViewerOpenChange?: (open: boolean) => void;
+  onViewerOpenChange?: (open: boolean, afterResume?: () => void) => void;
 }
 
 interface AttachmentImageProps {
@@ -53,9 +54,22 @@ const ChatMessageAttachments: React.FC<ChatMessageAttachmentsProps> = ({
   onViewerOpenChange,
 }) => {
   const [viewerAttachment, setViewerAttachment] = useState<UploadedFile | null>(null);
-  const [viewerTrigger, setViewerTrigger] = useState<HTMLButtonElement | null>(null);
+  const viewerTrigger = useRef<{
+    button: HTMLButtonElement;
+    message: HTMLElement | null;
+    index: number;
+  } | null>(null);
   const attachments = parseAttachments(messageMetadata)
     .filter((attachment) => attachmentRenderer(attachment, 'message') === 'image');
+
+  const restoreFocus = useCallback(() => {
+    const stored = viewerTrigger.current;
+    if (!stored) return;
+    const fallback = stored.message?.isConnected && stored.index >= 0
+      ? stored.message.querySelectorAll<HTMLButtonElement>('[data-test="chatAttachmentImage"]')[stored.index]
+      : null;
+    (stored.button.isConnected ? stored.button : fallback)?.focus();
+  }, []);
 
   if (attachments.length === 0) return null;
 
@@ -66,8 +80,12 @@ const ChatMessageAttachments: React.FC<ChatMessageAttachmentsProps> = ({
       attachment={attachment}
       card={card}
       onOpen={(selected, trigger) => {
+        const message = trigger.closest<HTMLElement>('[data-test="chatMessageItem"]');
+        const index = message
+          ? Array.from(message.querySelectorAll('[data-test="chatAttachmentImage"]')).indexOf(trigger)
+          : -1;
         setViewerAttachment(selected);
-        setViewerTrigger(trigger);
+        viewerTrigger.current = { button: trigger, message, index };
         onViewerOpenChange?.(true);
         onOpen?.(selected);
       }}
@@ -87,14 +105,8 @@ const ChatMessageAttachments: React.FC<ChatMessageAttachmentsProps> = ({
         <ImageViewer
           attachment={viewerAttachment}
           onClose={() => {
-            const triggerName = viewerAttachment.name;
-            setViewerAttachment(null);
-            onViewerOpenChange?.(false);
-            setTimeout(() => {
-              const currentTrigger = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-test="chatAttachmentImage"]'))
-                .find((button) => button.querySelector('img')?.alt === triggerName);
-              (currentTrigger ?? viewerTrigger)?.focus();
-            }, 500);
+            flushSync(() => setViewerAttachment(null));
+            onViewerOpenChange?.(false, restoreFocus);
           }}
         />
       )}
