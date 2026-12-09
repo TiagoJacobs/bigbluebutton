@@ -13,6 +13,10 @@ export const LIVEKIT_AUDIO_PUBLISH_OPTIONS: TrackPublishOptions = {
 
 export const meetingClientSettingsInitialValues: MeetingClientSettings = {
   public: {
+    fileUpload: {
+      maxFileSizeKb: 5120,
+      maxConcurrentUploads: 2,
+    },
     app: {
       terminateAndRetryConnection: 30000,
       mobileFontSize: '16px',
@@ -237,6 +241,7 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       staticFormattingToolbar: true,
       importMarkdownEnabled: false,
       exportMarkdownEnabled: false,
+      insertImagesEnabled: false,
     },
     externalVideoPlayer: {
       enabled: true,
