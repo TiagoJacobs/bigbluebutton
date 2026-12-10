@@ -46,9 +46,19 @@ The Capture phase involves enabling the BigBlueButton modules (chat, presentatio
 
 Whiteboard, cursor, chat and other events are stored on Redis. Webcam videos (.flv) and deskshare videos (.flv) are recorded by Red5. The audio conference file (.wav) is recorded by FreeSWITCH. Shared notes are exported from bbb-shared-notes-server (BlockNote).
 
+Shared-notes HTML in the raw recording embeds same-meeting images as base64 data URLs. The archive
+also requests `notes.pdf`; if the isolated PDF converter reaches its memory or time limit, no
+partial PDF is stored and the reason is written to the shared-notes server log.
+
 ### Archive
 
 The Archive phase involves placing the captured media and events into a **raw** directory. That directory contains ALL the necessary media and files to work with.
+
+Meeting uploads are archived selectively. The archive scans the complete `events.xml` and copies into
+`file-uploads/` only files whose canonical upload URL appears there. The directory is part of the raw
+recording format. The presentation format publishes files its playback references into `file-uploads/`
+of the published package, where `bbb-playback` reads them. `bbb-presentation-video` reads referenced
+files directly from the raw recording.
 
 ![Record and Playback - Archive](/img/diagrams/record-and-playback-service-diagram-rap-archive.png)
 
@@ -113,6 +123,7 @@ Some Record and Playback phases store the media they handle in different directo
 #### Archived files
 
 The archived file are located in `/var/bigbluebutton/recording/raw/<internal-meeting-id>/`.
+Referenced meeting uploads are stored in its `file-uploads/` directory.
 
 #### Sanity checked files
 
